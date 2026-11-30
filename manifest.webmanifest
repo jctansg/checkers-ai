@@ -1,0 +1,18 @@
+{
+  "name": "Checkers AI",
+  "short_name": "Checkers AI",
+  "description": "Standard checkers on 8×8 and international draughts on 10×10, against any OpenAI-compatible model or a built-in engine. Compulsory captures, flying kings, the longest-capture rule — every move validated.",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f5eddf",
+  "theme_color": "#8a4a22",
+  "icons": [
+    {
+      "src": "icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
