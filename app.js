@@ -60,15 +60,37 @@ const VARIANTS={
 };
 
 let pieceSeq=0;
+/** Generate a unique piece id from a monotonic counter.
+ * @returns {string} id like 'c7' */
 function nid(){ return 'c'+(++pieceSeq); }
+/** @param {string} c - 'white' or 'black'
+ * @returns {string} the opposite color */
 function other(c){ return c==='white'?'black':'white'; }
+/** @param {string} c - piece color
+ * @returns {number} row step direction: -1 for White (toward rank 1), +1 for Black */
 function fwd(c){ return c==='white' ? -1 : 1; }
+/** @param {string} c - piece color
+ * @param {object} V - variant definition
+ * @returns {number} board row index where a man of color c promotes */
 function crownRow(c,V){ return c==='white' ? 0 : V.n-1; }
+/** @param {number} x
+ * @param {number} y
+ * @param {number} n - board size
+ * @returns {boolean} true if (x,y) is inside the n x n board */
 function inB(x,y,n){ return x>=0 && x<n && y>=0 && y<n; }
+/** @param {number} i - board index
+ * @param {object} V - variant definition
+ * @returns {string} coordinate like 'e4' */
 function squareName(i,V){ const n=V.n; return V.files[i%n]+(n-((i/n)|0)); }
 /* Playable squares are the dark parity cells in both 8x8 and 10x10 setups. */
+/** @param {number} i - board index
+ * @param {object} V - variant definition
+ * @returns {boolean} true if the square is a dark parity (playable) cell */
 function playable(i,V){ const n=V.n; return (((i%n)+((i/n)|0))%2)===1; }
 
+/** Build a fresh game state for the given variant: men on the dark rows, White to move.
+ * @param {object} V - variant definition (VARIANTS entry)
+ * @returns {object} state {cells, turn, half, V}; cells is a flat array of piece objects or null */
 function initialState(V){
   const n=V.n;
   const cells=new Array(n*n).fill(null);
@@ -85,6 +107,12 @@ function initialState(V){
 }
 
 /* landings reachable by one capture from square i on the given board */
+/** Compute every landing square reachable by a single capture from square i.
+ * @param {Array} board - flat piece array (may be a working copy with victims marked dead)
+ * @param {number} i - origin square index
+ * @param {object} mover - piece {k,c,id} to move
+ * @param {object} V - variant definition (flying kings can land on any empty square past the victim)
+ * @returns {Array<{to:number,cap:number}>} capture landings; empty array if none */
 function jumpList(board,i,mover,V){
   const n=V.n, out=[];
   const x0=i%n, y0=(i/n)|0;
@@ -130,6 +158,16 @@ function jumpList(board,i,mover,V){
   return out;
 }
 
+/** Depth-first search over multi-jump capture chains. Mutates `board` while exploring
+ * and restores it after each branch; pushes completed captures (with crown flag) into `out`.
+ * @param {object} st - game state (read for variant + original cells)
+ * @param {Array} board - working board copy
+ * @param {number} i - current square
+ * @param {object} mover - moving piece
+ * @param {number} start - origin square index
+ * @param {number[]} caps - captured square indexes so far
+ * @param {number[]} path - landing square indexes so far
+ * @param {Array} out - accumulator for finished capture moves */
 function chainFrom(st,board,i,mover,start,caps,path,out){
   const V=st.V;
   const jumps=jumpList(board,i,mover,V);
@@ -162,6 +200,10 @@ function chainFrom(st,board,i,mover,start,caps,path,out){
   }
 }
 
+/** All complete capture chains starting at square i; empty unless i holds a piece of the side to move.
+ * @param {object} st - game state
+ * @param {number} i - origin square index
+ * @returns {Array} capture move objects (from/to/path/caps/crown) */
 function capturesFor(st,i){
   const p=st.cells[i];
   if(!p || p.c!==st.turn) return [];
@@ -172,6 +214,8 @@ function capturesFor(st,i){
   return out;
 }
 
+/** Capture moves for every piece of the side to move.
+ * @returns {Array} all capture move objects */
 function allCaptures(st){
   const out=[];
   const n=st.V.n;
@@ -182,6 +226,11 @@ function allCaptures(st){
   return out;
 }
 
+/** Non-capture moves from square i: men step one square forward; kings step one square
+ * (or fly the whole diagonal when the variant allows).
+ * @param {object} st - game state
+ * @param {number} i - origin square index
+ * @returns {Array} quiet move objects (from/to/path/caps/crown) */
 function quietFor(st,i){
   const p=st.cells[i];
   if(!p || p.c!==st.turn) return [];
@@ -213,6 +262,8 @@ function quietFor(st,i){
   return out;
 }
 
+/** Quiet moves for every piece of the side to move.
+ * @returns {Array} all quiet move objects */
 function allQuiet(st){
   const out=[];
   const n=st.V.n;
@@ -223,6 +274,10 @@ function allQuiet(st){
   return out;
 }
 
+/** Legal moves for the side to move. Captures are compulsory; the international variant
+ * keeps only the longest capture and identical paths are deduplicated.
+ * @param {object} st - game state
+ * @returns {Array} legal move objects; empty array means the side is mated */
 function legalMoves(st){
   /* Captures are compulsory; international rules then keep only the longest chain. */
   let caps=allCaptures(st);
@@ -247,6 +302,11 @@ function legalMoves(st){
 }
 
 /* applyMove returns an undo closure so alpha-beta can restore captures and turn. */
+/** Apply a move to the state: removes captured pieces, moves (and crowns) the piece,
+ * flips the turn and resets/increments the half-move counter.
+ * @param {object} st - game state (mutated)
+ * @param {object} mv - move object from legalMoves
+ * @returns {function} undo closure that restores cells, turn and half counter */
 function applyMove(st,mv){
   const cells=st.cells;
   const p=cells[mv.from];
@@ -262,6 +322,8 @@ function applyMove(st,mv){
   st.turn=other(prevTurn);
   st.half=(mv.caps.length||mv.crown)?0:prevHalf+1;
 
+  /** Restore the board and turn saved by applyMove.
+   * @returns {void} */
   return function undo(){
     cells[mv.to]=null;
     cells[mv.from]=p;
@@ -271,6 +333,9 @@ function applyMove(st,mv){
   };
 }
 
+/** @param {object} st - game state
+ * @param {string} color - 'white' or 'black'
+ * @returns {number} number of live pieces of that color */
 function moveCount(st,color){
   let n=0;
   const cells=st.cells, size=st.V.n*st.V.n;
@@ -278,6 +343,10 @@ function moveCount(st,color){
   return n;
 }
 
+/** Coordinate notation for a move, e.g. 'c3-e5' or chain 'c3xd4xe5' with '=K' on promotion.
+ * @param {object} mv - move object
+ * @param {object} st - game state (for variant files/rank)
+ * @returns {string} display/AI notation */
 function moveText(mv,st){
   const V=st.V;
   const sep=mv.caps.length?'×':'–';
@@ -287,10 +356,19 @@ function moveText(mv,st){
 /* Display strings for the variant picker. VARIANTS.label/sub/rules stay in
  * English on purpose — the AI prompt (aiSystem/aiPrompt) uses them verbatim —
  * so the UI reads its own translated copies via these helpers. */
+/** Translated variant display string; English VARIANTS fields stay untranslated for the AI prompt.
+ * @param {object} v - variant definition
+ * @param {string} field - 'label', 'short' or 'sub'
+ * @returns {string} localized string */
 function vT(v,field){ return t('var.'+v.key+'.'+field); }
+/** @param {object} v - variant definition
+ * @returns {string[]} the three localized rule lines */
 function vRules(v){ return [vT(v,'rule1'),vT(v,'rule2'),vT(v,'rule3')]; }
 
 /* ---- evaluation & search (built-in engine) ---- */
+/** Static evaluation: material + small advancement bonus, kings weighted far above men.
+ * @param {object} st - game state
+ * @returns {number} score relative to the side to move (positive = good for them) */
 function evaluate(st){
   const V=st.V, n=V.n, cells=st.cells;
   let score=0;
@@ -306,6 +384,9 @@ function evaluate(st){
   return st.turn==='white' ? score : -score;
 }
 
+/** Alpha-beta move ordering: most captures first, then promotions. Sorts in place.
+ * @param {Array} moves - move objects
+ * @returns {Array} the same array, sorted */
 function orderMoves(moves){
   moves.sort(function(a,b){
     if(a.caps.length!==b.caps.length) return b.caps.length-a.caps.length;
@@ -315,6 +396,14 @@ function orderMoves(moves){
   return moves;
 }
 
+/** Negamax alpha-beta search with a node/time budget via ctx.deadline.
+ * @param {object} st - game state
+ * @param {number} depth - remaining plies
+ * @param {number} alpha
+ * @param {number} beta - alpha-beta window
+ * @param {object} ctx - {nodes, stop, deadline}; sets ctx.stop when out of time
+ * @param {number} ply - current ply (mate scores prefer faster wins)
+ * @returns {number} score relative to side to move; -MATE+ply when mated */
 function negamax(st,depth,alpha,beta,ctx,ply){
   ctx.nodes++;
   if((ctx.nodes&63)===0 && performance.now()>ctx.deadline){ ctx.stop=true; return evaluate(st); }
@@ -339,6 +428,11 @@ function negamax(st,depth,alpha,beta,ctx,ply){
 }
 
 /* Iterative deepening returns the last completed depth, never a partial one. */
+/** Iterative-deepening search; returns the best root move found by the last
+ * completed depth (never a partial iteration).
+ * @param {object} st - game state
+ * @param {number} [budgetMs=800] - wall-clock budget
+ * @returns {object|null} best legal move, or null when no moves exist */
 function searchMove(st,budgetMs){
   const rootMoves=legalMoves(st);
   if(!rootMoves.length) return null;
@@ -365,22 +459,38 @@ function searchMove(st,budgetMs){
 /* ------------------------------------------------------------------ *
  * Config (same conventions as the other aikit tools)
  * ------------------------------------------------------------------ */
+/** @param {string} s - CSS selector
+ * @param {Element} [r=document] - root
+ * @returns {Element|null} first match */
 const $=(s,r)=>(r||document).querySelector(s);
+/** @param {string} s - CSS selector
+ * @param {Element|Document} [r=document] - root
+ * @returns {Element[]} all matches */
 const $$=(s,r)=>Array.from((r||document).querySelectorAll(s));
+/** HTML-escape a value for safe interpolation into markup.
+ * @param {*} s - value to escape (null/undefined become empty string)
+ * @returns {string} escaped string */
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+/** @param {number} ms - milliseconds
+ * @returns {Promise} resolves after the delay */
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
 
 const LS_KEY='checkers-ai';
 const DEFAULT_CFG={baseUrl:'',apiKey:'',model:'',temperature:0.3,undoAi:false};
 const S={cfg:Object.assign({},DEFAULT_CFG)};
 
+/** Persist settings + chosen variant to localStorage. Silently ignores quota/security errors. */
 function saveCfg(){ try{ localStorage.setItem(LS_KEY,JSON.stringify({cfg:S.cfg,variant:G.variant})); }catch(e){} }
+/** Restore settings + variant from localStorage into S.cfg / S.variant, merging over defaults. */
 function loadCfg(){
   let d=null;
   try{ d=JSON.parse(localStorage.getItem(LS_KEY)||'null'); }catch(e){ d=null; }
   if(d && d.cfg) S.cfg=Object.assign({},DEFAULT_CFG,d.cfg);
   if(d && d.variant && VARIANTS[d.variant]) S.variant=d.variant;
 }
+/** Whether an AI endpoint is configured well enough to call: needs baseUrl+model,
+ * an apiKey, or a non-OpenAI baseUrl (keyless local endpoints).
+ * @returns {boolean} true when requestModelMove may attempt a model call */
 function modelReady(){
   /* Custom endpoints may omit a key; OpenAI's hosted endpoint may not. */
   const c=S.cfg;
@@ -388,6 +498,10 @@ function modelReady(){
   if(c.apiKey && c.apiKey.trim()) return true;
   return !/api\.openai\.com/i.test(c.baseUrl);
 }
+/** Normalize a user-entered base URL into a full /chat/completions endpoint.
+ * Accepts bare hosts, /v1-style prefixes, or an already-complete endpoint.
+ * @param {string} raw - user input
+ * @returns {string} resolved URL, or empty string for empty input */
 function resolveEndpoint(raw){
   let u=String(raw||'').trim().replace(/\s+/g,'');
   if(!u) return '';
@@ -396,12 +510,18 @@ function resolveEndpoint(raw){
   if(/\/v\d+[a-z0-9]*$/i.test(u)) return u+'/chat/completions';
   return u+'/v1/chat/completions';
 }
+/** @returns {string} the /models listing URL derived from the configured baseUrl */
 function modelsEndpoint(){ return resolveEndpoint(S.cfg.baseUrl).replace(/\/chat\/completions$/i,'')+'/models'; }
+/** @param {object} cfg - config with optional apiKey
+ * @returns {object} fetch headers incl. Authorization when an apiKey is set */
 function authHeaders(cfg){
   const h={'Content-Type':'application/json'};
   if(cfg.apiKey && cfg.apiKey.trim()) h.Authorization='Bearer '+cfg.apiKey.trim();
   return h;
 }
+/** Map a fetch/network failure to a localized, user-facing message.
+ * @param {*} err - thrown error (may carry .status/.name)
+ * @returns {string} translated description */
 function describeFetchError(err){
   if(err && err.name==='AbortError') return t('err.timeout');
   if(err && err.status) return err.message;
@@ -409,6 +529,11 @@ function describeFetchError(err){
   return (err && err.message) || t('err.generic');
 }
 
+/** POST a chat-completions request to the configured OpenAI-compatible endpoint.
+ * @param {Array} messages - {role,content} chat messages
+ * @param {object} [opts] - optional {temperature, maxTokens} overrides
+ * @returns {Promise<string>} assistant message content
+ * @throws {Error} localized error on missing endpoint, HTTP failure, non-JSON or empty reply */
 async function chat(messages,opts){
   opts=opts||{};
   const url=resolveEndpoint(S.cfg.baseUrl);
@@ -476,9 +601,14 @@ const G={
 const pieceEls=new Map();
 let aiTimer=null;
 
+/** @returns {object} the variant definition of the current game */
 function V(){ return G.st.V; }
+/** @returns {boolean} true when the human plays Black (board is displayed mirrored) */
 function flipped(){ return G.player==='black'; }
 /* Canonical board indexes stay fixed; Black only sees a mirrored display. */
+/** Map a canonical board index to display coordinates, mirroring for a Black player.
+ * @param {number} i - board index
+ * @returns {{x:number,y:number}} display column/row */
 function disp(i){
   const n=V().n, x=i%n, y=(i/n)|0;
   return flipped() ? {x:n-1-x,y:n-1-y} : {x:x,y:y};
@@ -487,6 +617,7 @@ function disp(i){
 /* ------------------------------------------------------------------ *
  * Board furniture
  * ------------------------------------------------------------------ */
+/** (Re)build the board square grid, coordinates and CSS grid size for the current variant. */
 function drawSquares(){
   const v=V(), n=v.n;
   $('#board').style.setProperty('--n',String(n));
@@ -508,6 +639,8 @@ function drawSquares(){
 
 const CROWN='<svg class="crown" viewBox="0 0 20 20" aria-hidden="true"><path d="M2.6 6.2 6.5 9.8 10 3.8 13.5 9.8 17.4 6.2 15.9 15.3H4.1z"/></svg>';
 
+/** Reconcile DOM piece elements with the board: create missing, move existing,
+ * animate removal of captured pieces. Pieces persist across renders keyed by id. */
 function renderPieces(){
   const layer=$('#pieces');
   const n=V().n;
@@ -541,6 +674,7 @@ function renderPieces(){
   });
 }
 
+/** Draw move hints/last-move markers as overlay elements. Capture targets show the chain length. */
 function renderHints(){
   const hints=[];
   const shade=[];
@@ -564,6 +698,7 @@ function renderHints(){
   $('#hints').innerHTML=hints.join('');
 }
 
+/** Update turn chip, score line, jump badge and the AI thought/note panel from game state. */
 function renderStatus(){
   const dot=$('#turnDot'), chip=$('#turnChip'), sub=$('#turnSub');
   const v=V();
@@ -611,8 +746,11 @@ function renderStatus(){
   $('#undoBtn').disabled=!G.moves.length || G.thinking;
 }
 
+/** @param {object} p - piece snapshot {k,c}
+ * @returns {string} move-log glyph (man / king) */
 function glyph(p){ return p.k?'◉':'●'; }
 
+/** Render the move list as two-column rows (number, White move, Black move) and autoscroll. */
 function renderLog(){
   const list=$('#moveList');
   if(!G.moves.length){
@@ -633,6 +771,7 @@ function renderLog(){
   $('#moveCount').textContent=G.moves.length;
 }
 
+/** Re-render every board UI layer (pieces, hints, status, move log). */
 function renderAll(){
   renderPieces();
   renderHints();
@@ -643,6 +782,9 @@ function renderAll(){
 /* ------------------------------------------------------------------ *
  * Moves
  * ------------------------------------------------------------------ */
+/** Convert a pointer event position to a canonical board index (un-mirrors for Black).
+ * @param {PointerEvent} ev - pointer event with clientX/clientY
+ * @returns {number} board index */
 function pointFromEvent(ev){
   const n=V().n;
   const r=$('#board').getBoundingClientRect();
@@ -654,6 +796,9 @@ function pointFromEvent(ev){
   return y*n+x;
 }
 
+/** Animate the dragged piece to the target square then back, with a shake, to signal an illegal move.
+ * @param {number} from - origin board index
+ * @param {number} to - attempted target board index */
 function rejectBounce(from,to){
   const p=G.st.cells[from];
   if(!p) return;
@@ -670,6 +815,10 @@ function rejectBounce(from,to){
   },140);
 }
 
+/** Explain why moving from->to is not legal, as a localized reason string.
+ * @param {number} from - origin board index
+ * @param {number} to - target board index
+ * @returns {string} translated reason for the toast */
 function illegalReason(from,to){
   const st=G.st, v=st.V, p=st.cells[from];
   if(!p) return t('illegal.none');
@@ -698,6 +847,10 @@ function illegalReason(from,to){
   return t('illegal.kingStep');
 }
 
+/** Try to play a move: selects own pieces, validates against legalMoves,
+ * rejects with a bounce + reason toast, or commits the chosen move.
+ * @param {number} from - origin board index (-1 = none)
+ * @param {number} to - target board index */
 function attemptMove(from,to){
   if(from===to) return;
   const target=G.st.cells[to];
@@ -715,6 +868,9 @@ function attemptMove(from,to){
   commitMove(options[0]);
 }
 
+/** Apply a validated move to the game state, record it (with undo closure) in the
+ * move log, refresh the UI and hand off to finishTurn.
+ * @param {object} mv - legal move object */
 function commitMove(mv){
   const st=G.st;
   const piece=st.cells[mv.from];
@@ -735,6 +891,8 @@ function commitMove(mv){
   finishTurn();
 }
 
+/** After each move: check win/draw conditions (no pieces, no legal moves,
+ * half-move draw) then trigger the AI reply if needed. */
 function finishTurn(){
   const mover=other(G.st.turn);
   if(moveCount(G.st,G.st.turn)===0){ endGame('pieces',mover); return; }
@@ -744,6 +902,9 @@ function finishTurn(){
   maybeAI();
 }
 
+/** End the game, update state and show the result dialog with localized copy.
+ * @param {string} result - 'pieces' | 'blocked' | 'draw'
+ * @param {string|null} winner - 'white' | 'black' | null */
 function endGame(result,winner){
   G.over=true;
   G.thinking=false;
@@ -784,6 +945,9 @@ function endGame(result,winner){
  * ------------------------------------------------------------------ */
 let dragState=null;
 
+/** Pointer down on the board: begin a potential drag of the player's piece,
+ * or toast when tapping an opponent piece / during the AI turn.
+ * @param {PointerEvent} ev - pointer event */
 function boardPointerDown(ev){
   if(!G.started || G.over) return;
   if(ev.button!=null && ev.button>0) return;
@@ -807,6 +971,8 @@ function boardPointerDown(ev){
   }
 }
 
+/** Pointer move: past a small threshold, lift the dragged piece and follow the pointer.
+ * @param {PointerEvent} ev - pointer event */
 function boardPointerMove(ev){
   const d=dragState;
   if(!d || d.from<0) return;
@@ -825,6 +991,9 @@ function boardPointerMove(ev){
   if(ev.cancelable) ev.preventDefault();
 }
 
+/** Pointer up: drop the dragged piece on the hovered square (attemptMove),
+ * deselect on a tap, or run a tap-selected move.
+ * @param {PointerEvent} ev - pointer event */
 function boardPointerUp(ev){
   const d=dragState;
   dragState=null;
@@ -844,6 +1013,7 @@ function boardPointerUp(ev){
   if(G.selected>=0){ attemptMove(G.selected,to); return; }
 }
 
+/** Abort an in-progress drag (pointercancel): snap the piece back and clear selection. */
 function boardPointerCancel(){
   const d=dragState;
   dragState=null;
@@ -857,6 +1027,7 @@ function boardPointerCancel(){
 /* ------------------------------------------------------------------ *
  * AI
  * ------------------------------------------------------------------ */
+/** Schedule an AI move after a short delay when it is the AI's turn. */
 function maybeAI(){
   if(!G.started || G.over || G.thinking) return;
   if(G.st.turn===G.player) return;
@@ -864,6 +1035,9 @@ function maybeAI(){
   aiTimer=setTimeout(function(){ aiMove(); },420);
 }
 
+/** Produce and play the AI move: try the configured model (validated against the
+ * legal list, with retries), fall back to the built-in engine, enforce a minimum
+ * human-feeling delay, then commit. */
 async function aiMove(){
   if(!G.started || G.over || G.thinking || G.st.turn===G.player) return;
   let legal=legalMoves(G.st);
@@ -921,6 +1095,8 @@ async function aiMove(){
 /* ------------------------------------------------------------------ *
  * Asking the model
  * ------------------------------------------------------------------ */
+/** @returns {string} system prompt describing the AI's strength, the variant rules
+ * and the required JSON reply format */
 function aiSystem(){
   const v=V();
   const rules = v.key==='checkers'
@@ -934,6 +1110,9 @@ function aiSystem(){
   ].join('\n');
 }
 
+/** Render the position as an ASCII board for the model prompt.
+ * @param {object} st - game state
+ * @returns {string} multi-line board diagram */
 function boardText(st){
   const v=st.V, n=v.n;
   const rows=['   +'+'-'.repeat(n*2+1)+'+'];
@@ -950,6 +1129,10 @@ function boardText(st){
   return rows.join('\n');
 }
 
+/** Build the user prompt: variant, side to move, move number, board diagram,
+ * piece counts, recent moves and the verbatim legal move list.
+ * @param {Array} legal - legal move objects
+ * @returns {string} prompt text */
 function aiPrompt(legal){
   const v=V();
   const mine=G.st.turn==='white'?'White':'Black';
@@ -974,6 +1157,10 @@ function aiPrompt(legal){
   ].join('\n');
 }
 
+/** Extract {move, thought} from a model reply: strips code fences, parses the first
+ * JSON object, and falls back to a regex coordinate scan when no JSON is present.
+ * @param {string} raw - raw model output
+ * @returns {{move:string,thought:string}} parsed fields (thought truncated to 180 chars) */
 function parseMoveReply(raw){
   const s=String(raw||'').replace(/```(?:json)?/gi,'');
   let obj=null;
@@ -995,6 +1182,11 @@ function parseMoveReply(raw){
   return {move:String(move||''),thought:String(thought||'').slice(0,180)};
 }
 
+/** Match a reply string against the legal move list by its first and last
+ * coordinate (capture chains list every jump; endpoints define the move).
+ * @param {string} str - reply text
+ * @param {Array} legal - legal move objects
+ * @returns {object|null} matching legal move, or null */
 function matchLegal(str,legal){
   const v=V();
   const s=String(str||'').toLowerCase().replace(/\s+/g,'');
@@ -1015,6 +1207,10 @@ function matchLegal(str,legal){
   return hit.length ? hit[0] : null;
 }
 
+/** Ask the model for a move, retrying up to 3 times with corrective feedback
+ * when the reply is unparseable or not in the legal list.
+ * @param {Array} legal - legal move objects
+ * @returns {Promise<{mv:object,thought:string}|null>} validated move + note, or null */
 async function requestModelMove(legal){
   const msgs=[
     {role:'system',content:aiSystem()+AI_LANG_NOTE},
@@ -1038,11 +1234,13 @@ async function requestModelMove(legal){
 /* ------------------------------------------------------------------ *
  * New game / undo
  * ------------------------------------------------------------------ */
+/** Remove every DOM piece element (e.g. when switching variant or resetting). */
 function clearPieces(){
   pieceEls.forEach(function(el){ if(el.parentNode) el.parentNode.removeChild(el); });
   pieceEls.clear();
 }
 
+/** Reset the game state to a fresh board for the current variant and hide the end dialog. */
 function resetBoardState(){
   clearTimeout(aiTimer);
   G.st=initialState(G.variant);
@@ -1058,6 +1256,9 @@ function resetBoardState(){
   $('#endDialog').hidden=true;
 }
 
+/** Switch the rules variant: updates chips + rule list, rebuilds the board when
+ * no game is running, and persists the choice.
+ * @param {string} key - VARIANTS key ('checkers' or 'intl') */
 function setVariant(key){
   G.variant=VARIANTS[key] || VARIANTS.checkers;
   $$('.vChip').forEach(function(b){ b.classList.toggle('on', b.dataset.variant===G.variant.key); });
@@ -1071,6 +1272,7 @@ function setVariant(key){
   try{ localStorage.setItem(LS_KEY,JSON.stringify({cfg:S.cfg,variant:G.variant.key})); }catch(e){}
 }
 
+/** Return to the pre-game start overlay with a fresh board, human always White. */
 function resetToStart(){
   resetBoardState();
   G.started=false;
@@ -1081,6 +1283,8 @@ function resetToStart(){
   renderAll();
 }
 
+/** Begin a game as the given side; kicks off the AI immediately if it moves first.
+ * @param {string} playerSide - 'white' or 'black' ('black' = human plays Black) */
 function startGame(playerSide){
   resetBoardState();
   G.player=playerSide;
@@ -1093,6 +1297,8 @@ function startGame(playerSide){
   else toast(t('start.toast',{label:vT(G.variant,'label'),sub:vT(G.variant,'sub')}));
 }
 
+/** Take back moves: one ply when undoAi is enabled, otherwise back to the player's
+ * previous turn (AI reply included). Re-triggers the AI if the turn passes to it. */
 function undo(){
   if(!G.started || G.thinking || !G.moves.length) return;
   clearTimeout(aiTimer);
@@ -1124,6 +1330,9 @@ function undo(){
  * Toast & settings
  * ------------------------------------------------------------------ */
 let toastTimer=null;
+/** Show a transient toast message.
+ * @param {string} msg - message text
+ * @param {number} [ms=2800] - display duration */
 function toast(msg,ms){
   const el=$('#toast');
   el.textContent=msg;
@@ -1132,6 +1341,7 @@ function toast(msg,ms){
   toastTimer=setTimeout(function(){ el.classList.remove('show'); },ms||2800);
 }
 
+/** Refresh header/status labels and buttons to reflect whether a model endpoint is configured. */
 function syncAiLabels(){
   const ready=modelReady();
   const name=ready ? String(S.cfg.model||'AI') : t('status.local');
@@ -1146,6 +1356,7 @@ function syncAiLabels(){
     : t('ai.lineLocal');
 }
 
+/** Populate and show the AI settings sheet from current config. */
 function openSettings(){
   $('#cfgUrl').value=S.cfg.baseUrl||'';
   $('#cfgKey').value=S.cfg.apiKey||'';
@@ -1162,8 +1373,10 @@ function openSettings(){
   $('#toggleKey').textContent=t('settings.show');
   $('#settingsSheet').hidden=false;
 }
+/** Hide the AI settings sheet. */
 function closeSettings(){ $('#settingsSheet').hidden=true; }
 
+/** Read the settings form into S.cfg, persist and refresh AI status labels. */
 function saveSettings(){
   S.cfg={
     baseUrl:$('#cfgUrl').value.trim()||DEFAULT_CFG.baseUrl,
@@ -1178,6 +1391,7 @@ function saveSettings(){
   toast(modelReady() ? t('toast.savedModel',{model:S.cfg.model}) : t('toast.savedLocal'));
 }
 
+/** Send a minimal chat request with the form values (without saving) and report success/failure. */
 async function testConnection(){
   const btn=$('#testConn'), out=$('#testResult');
   const cfg={baseUrl:$('#cfgUrl').value.trim(),apiKey:$('#cfgKey').value,model:$('#cfgModel').value.trim(),temperature:0.2};
@@ -1204,6 +1418,7 @@ async function testConnection(){
   }
 }
 
+/** Query the endpoint's /models list and render clickable model-id chips into the settings sheet. */
 async function fetchModels(){
   const btn=$('#fetchModels'), box=$('#modelChips');
   btn.disabled=true;
@@ -1226,6 +1441,7 @@ async function fetchModels(){
 /* ------------------------------------------------------------------ *
  * Wiring & boot
  * ------------------------------------------------------------------ */
+/** Attach all DOM event handlers: board pointer input, buttons, settings form, dialogs, Escape key. */
 function wire(){
   $('#settingsBtn').onclick=openSettings;
   $('#connectBtn').onclick=openSettings;
@@ -1286,6 +1502,7 @@ resetToStart();
     const langFull = langBtn.querySelector('.lang-full');
     const langCode = langBtn.querySelector('.lang-code');
     const curFile = location.pathname.split('/').pop() || 'index.html';
+    /** Highlight the menu item matching the current page file and mirror its name/code onto the button. */
     const markLang = () => {
       langItems.forEach(li => {
         const on = li.dataset.value === curFile;
@@ -1293,6 +1510,7 @@ resetToStart();
         if (on) { langFull.textContent = li.dataset.full; langCode.textContent = li.dataset.code; }
       });
     };
+    /** Collapse the language menu and reset the button's aria-expanded state. */
     const closeLang = () => { langMenu.hidden = true; langBtn.setAttribute('aria-expanded', 'false'); };
     markLang();
     langBtn.addEventListener('click', e => {
@@ -1307,6 +1525,7 @@ resetToStart();
   }
 
   /* ---------- Share ---------- */
+  /** Share the page via navigator.share, falling back to copying the URL to the clipboard. */
   async function sharePage(){
     const data = { title: document.title, url: location.href };
     try {
@@ -1327,6 +1546,7 @@ resetToStart();
   const contactForm = document.getElementById('contactForm');
   const contactStatus = document.getElementById('contactStatus');
   const cfSend = document.getElementById('cfSend');
+  /** Hide the contact dialog. */
   function closeContact(){ if (contactSheet) contactSheet.hidden = true; }
   $$('[data-contact-open]').forEach(function(btn){
     btn.addEventListener('click', function(){
@@ -1344,6 +1564,9 @@ resetToStart();
   if (contactForm) contactForm.addEventListener('submit', async function(ev){
     ev.preventDefault();
     if (cfSend.disabled) return;
+    /** Show a validation/success message inside the contact form.
+     * @param {string} msg - message text
+     * @param {boolean} ok - true for success styling, false for error */
     function status(msg, ok){
       contactStatus.hidden = false;
       contactStatus.textContent = msg;
